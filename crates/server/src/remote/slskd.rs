@@ -90,9 +90,11 @@ impl Gateway {
         let id = Uuid::new_v4().to_string();
         let url = self.url(&format!("searches/{id}"))?;
         request(self.client.post(self.url("searches")?).bearer_auth(&token)
-            .json(&json!({"id":id,"searchText":text,"searchTimeout":5,"fileLimit":500,"responseLimit":60}))).await?;
+            .json(&json!({"id":id,"searchText":text,"searchTimeout":5_000,"fileLimit":500,"responseLimit":60}))).await?;
         let result = async {
-            for _ in 0..7 {
+            // slskd publishes /responses only after finalizing the search.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            loop {
                 tokio::time::sleep(Duration::from_millis(850)).await;
                 let state = request(self.client.get(url.clone()).bearer_auth(&token)).await?;
                 if state["isComplete"] == true
@@ -101,6 +103,9 @@ impl Gateway {
                         .is_some_and(|s| s.contains("Completed"))
                 {
                     break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(Failure("slskd no terminó la búsqueda a tiempo."));
                 }
             }
             let responses = request(
@@ -117,18 +122,19 @@ impl Gateway {
                     continue;
                 };
                 for file in items {
+                    if file["isLocked"] == true {
+                        continue;
+                    }
                     if let (Some(path), Some(size)) =
                         (file["filename"].as_str(), file["size"].as_u64())
                         && let Some(candidate) = Candidate::new(username, path, size)
                     {
-                        files.push(candidate);
-                        if files.len() >= 100 {
-                            return Ok(files);
-                        }
+                        files.push((file["bitDepth"] != 16, candidate));
                     }
                 }
             }
-            Ok(files)
+            files.sort_by_key(|(other, _)| *other);
+            Ok(files.into_iter().take(100).map(|(_, file)| file).collect())
         }
         .await;
         let _ = self.client.delete(url).bearer_auth(&token).send().await;

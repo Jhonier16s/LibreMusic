@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, Semaphore};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -189,6 +190,24 @@ async fn search(
 ) -> Result<Json<Vec<RemoteFile>>> {
     let q = query.q.trim();
     if !(3..=120).contains(&q.chars().count()) || q.chars().any(char::is_control) {
+        return Err(Failure("Busca entre 3 y 120 caracteres."));
+    }
+    let folded: String = q
+        .to_lowercase()
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect();
+    let terms = folded
+        .split_whitespace()
+        .filter(|word| *word != "de")
+        .collect::<Vec<_>>()
+        .join(" ");
+    let q = if terms.chars().count() >= 3 {
+        &terms
+    } else {
+        &folded
+    };
+    if !(3..=120).contains(&q.chars().count()) {
         return Err(Failure("Busca entre 3 y 120 caracteres."));
     }
     let mut cache = s

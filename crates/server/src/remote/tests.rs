@@ -50,11 +50,14 @@ async fn search_to_sse_to_library_with_local_gateway() {
         .route("/api/v0/server",get(||async{Json(json!({"isLoggedIn":true}))}))
         .route("/api/v0/searches",post(|Json(body):Json<Value>|async move{
             assert_eq!(body["searchText"],"test tone");
+            assert_eq!(body["searchTimeout"],5000);
             Json(json!({"id":body["id"]}))
         }))
         .route("/api/v0/searches/{id}",get(||async{Json(json!({"isComplete":true}))}).delete(||async{StatusCode::NO_CONTENT}))
         .route("/api/v0/searches/{id}/responses",get(||async{Json(json!([{"username":"peer","files":[
-            {"filename":"album\\track.flac","size":FLAC.len()},
+            {"filename":"album\\other.flac","size":FLAC.len(),"bitDepth":24},
+            {"filename":"album\\locked.flac","size":FLAC.len(),"bitDepth":16,"isLocked":true},
+            {"filename":"album\\track.flac","size":FLAC.len(),"bitDepth":16},
             {"filename":"album\\a.exe","size":22},
             {"filename":"..\\track.flac","size":22}
         ]}]))}))
@@ -86,10 +89,10 @@ async fn search_to_sse_to_library_with_local_gateway() {
         .await
         .unwrap();
     assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
-    let response = post_json(&router, "search", json!({"q":"test tone"})).await;
+    let response = post_json(&router, "search", json!({"q":"Tést DE  TONE"})).await;
     let files: Vec<RemoteFile> =
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(files.len(), 1);
+    assert_eq!(files.len(), 2);
     assert_eq!(files[0].name, "track.flac");
     for body in [
         json!({"id":"unknown","authorized":true}),

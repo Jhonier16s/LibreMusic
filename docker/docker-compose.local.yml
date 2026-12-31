@@ -19,15 +19,18 @@ services:
     tmpfs:
       - /app:uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev,size=32m
       - /tmp:uid=1000,gid=1000,mode=0700,nosuid,nodev,size=128m
+      # .NET needs executable mappings for the native libraries it extracts.
+      - /run/slskd-bundle:uid=1000,gid=1000,mode=0700,exec,nosuid,nodev,size=32m
     environment:
-      DOTNET_BUNDLE_EXTRACT_BASE_DIR: /tmp/.net
+      DOTNET_BUNDLE_EXTRACT_BASE_DIR: /run/slskd-bundle
       SLSKD_PASSWORD: ${SLSKD_PASSWORD:?Ejecuta scripts/setup.ps1 desde la raíz}
       SLSKD_NO_CONNECT: "${SLSKD_NO_CONNECT:-true}"
       SLSKD_SLSK_USERNAME: "${SLSKD_SLSK_USERNAME:-}"
       SLSKD_SLSK_PASSWORD: "${SLSKD_SLSK_PASSWORD:-}"
       SLSKD_SLSK_LISTEN_IP_ADDRESS: "127.0.0.1"
       SLSKD_NO_PORT_FORWARDING: "true"
-      SLSKD_NO_SHARE_SCAN: "true"
+      # Initialize the empty filenames index even when no folders are shared.
+      SLSKD_NO_SHARE_SCAN: "false"
       SLSKD_NO_HTTPS: "true"
       # slskd exige al menos un slot. Sin rutas compartidas ni conexión P2P.
       SLSKD_SHARED: ""

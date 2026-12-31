@@ -226,26 +226,29 @@ mod tests {
     use super::*;
     #[test]
     fn grouped_transfers_require_exact_identity_and_success() {
-        let file = Candidate::new("art", "A\\tone.flac", 12).unwrap();
+        let file = Candidate::new("art", "A\\tone.flac", 1024).unwrap();
         let response = |name: &str, state: &str, n: u64| {
             json!({"username":"art","directories":[{"files":[
-                {"filename":name,"state":state,"size":12,"bytesTransferred":n}
+                {"filename":name,"state":state,"size":1024,"bytesTransferred":n}
             ]}]})
         };
         assert_eq!(
-            progress(&response("B\\tone.flac", "Completed, Succeeded", 12), &file),
+            progress(
+                &response("B\\tone.flac", "Completed, Succeeded", 1024),
+                &file
+            ),
             None
         );
         assert_eq!(
-            progress(&response(&file.path, "InProgress", 5), &file),
-            Some(Progress::Pending(5))
+            progress(&response(&file.path, "InProgress", 512), &file),
+            Some(Progress::Pending(512))
         );
         assert_eq!(
-            progress(&response(&file.path, "Completed, Errored", 12), &file),
+            progress(&response(&file.path, "Completed, Errored", 1024), &file),
             Some(Progress::Failed)
         );
         assert_eq!(
-            progress(&response(&file.path, "Completed, Succeeded", 12), &file),
+            progress(&response(&file.path, "Completed, Succeeded", 1024), &file),
             Some(Progress::Complete)
         );
     }

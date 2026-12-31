@@ -37,6 +37,9 @@ impl From<sqlx::Error> for Error {
 }
 
 pub(crate) fn router(state: AppState) -> Router {
+    let scan_route = Router::new()
+        .route("/api/library/scan", post(scan))
+        .layer(axum::middleware::from_fn(crate::remote::local_only));
     Router::new()
         .route("/health", get(health))
         .route("/api/tracks", get(tracks))
@@ -45,7 +48,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/api/search", get(search))
         .route("/api/covers/{id}", get(cover))
         .route("/api/stream/{id}", get(stream))
-        .route("/api/library/scan", post(scan))
+        .merge(scan_route)
         .with_state(state)
 }
 
@@ -160,18 +163,23 @@ async fn cover(State(s): State<AppState>, RoutePath(id): RoutePath<i64>) -> ApiR
         .fetch_optional(&s.db)
         .await?
         .flatten();
-    let mut file = safe_file(
+    let file = safe_file(
         &s.covers,
         &path.ok_or(Error(StatusCode::NOT_FOUND, "cover not found"))?,
     )
     .await?;
     let mut data = Vec::new();
-    file.read_to_end(&mut data)
+    file.take(crate::scan::MAX_COVER_BYTES + 1)
+        .read_to_end(&mut data)
         .await
         .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "cover read failed"))?;
+    if data.len() as u64 > crate::scan::MAX_COVER_BYTES {
+        return Err(Error(StatusCode::INTERNAL_SERVER_ERROR, "cover too large"));
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "image/webp"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
         data,

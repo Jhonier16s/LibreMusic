@@ -7,7 +7,7 @@ use std::{
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
-use crate::{AppState, scan};
+use crate::{AppState, flac_sanitize, scan};
 
 pub(crate) fn ensure_absent(complete: &Path, name: &str) -> Result<(), String> {
     fn check(complete: &Path, name: &str) -> Result<(), scan::ScanError> {
@@ -38,7 +38,6 @@ pub(crate) fn ensure_absent(complete: &Path, name: &str) -> Result<(), String> {
     check(complete, name).map_err(|error| error.to_string())
 }
 
-#[cfg(windows)]
 pub(crate) fn sweep(root: &Path) -> Result<(), String> {
     fn clean(root: &Path) -> io::Result<()> {
         let root = canonical_directory(root)?;
@@ -49,8 +48,12 @@ pub(crate) fn sweep(root: &Path) -> Result<(), String> {
             if !metadata.is_file() || is_link(&metadata) {
                 continue;
             }
+            let hidden = entry
+                .file_name()
+                .to_str()
+                .is_none_or(|name| name.starts_with('.'));
             let (flac, cover) = allowed_extensions(&path);
-            if !flac && !cover {
+            if hidden || (!flac && !cover) {
                 remove_checked(&root, &path)?;
             } else if flac {
                 let mut magic = [0; 4];
@@ -68,11 +71,6 @@ pub(crate) fn sweep(root: &Path) -> Result<(), String> {
     }
 
     clean(root).map_err(|error| error.to_string())
-}
-
-#[cfg(not(windows))]
-pub(crate) fn sweep(_root: &Path) -> Result<(), String> {
-    Err("download sweep is only supported on Windows".into())
 }
 
 pub(crate) async fn ingest(
@@ -242,17 +240,21 @@ fn locate_and_purge(root: &Path, name: &str) -> Result<PathBuf, scan::ScanError>
         let entry = entry?;
         let metadata = fs::symlink_metadata(entry.path())?;
         if is_link(&metadata) {
-            ambiguous |= basename_matches(entry.file_name(), name);
-            if entry.file_type().is_dir() {
+            let _ = remove_link(entry.path(), &metadata);
+            if entry.file_type().is_dir() || is_dir_link(&metadata) {
                 walk.skip_current_dir();
             }
-            continue;
+            return Err("symlink or junction detected in quarantine".into());
         }
         if !metadata.is_file() {
             continue;
         }
+        let hidden = entry
+            .file_name()
+            .to_str()
+            .is_none_or(|name| name.starts_with('.'));
         let (flac, cover) = allowed_extensions(entry.path());
-        if !flac && !cover {
+        if hidden || (!flac && !cover) {
             remove_checked(root, entry.path())?;
         } else if flac && basename_matches(entry.file_name(), name) {
             ambiguous |= found.replace(entry.into_path()).is_some();
@@ -294,32 +296,50 @@ fn stage_track(
     music: &Path,
     covers: &Path,
 ) -> Result<StagedTrack, scan::ScanError> {
+    if !(flac_sanitize::MIN_FLAC_BYTES..=flac_sanitize::MAX_FLAC_BYTES).contains(&expected_size) {
+        return Err("download size outside allowed FLAC bounds".into());
+    }
     let mut original = open_checked(root, source)?;
-    if expected_size == 0 || original.metadata()?.len() != expected_size {
+    if original.metadata()?.len() != expected_size {
         return Err("unexpected download size".into());
     }
-    // The staged copy is the exact file we validate and publish; slskd cannot
-    // modify it or make any of its alternate streams part of the library.
-    let mut audio = NamedTempFile::new_in(music)?;
-    if io::copy(
-        &mut (&mut original).take(expected_size),
-        audio.as_file_mut(),
-    )? != expected_size
+    // Stage the raw download into an isolated temp file so slskd cannot mutate it during
+    // inspection, then repackage a clean FLAC stripping non-standard blocks and verifying all frames.
+    let mut raw = NamedTempFile::new_in(music)?;
+    if io::copy(&mut (&mut original).take(expected_size), raw.as_file_mut())? != expected_size
         || original.read(&mut [0])? != 0
     {
         return Err("download size changed during staging".into());
     }
-    let mut metadata = scan::inspect_flac(audio.as_file_mut(), source, true)?;
-    let mut artwork = metadata.cover.take();
+    let mut audio = NamedTempFile::new_in(music)?;
+    let clean = flac_sanitize::sanitize_and_verify_flac(raw.as_file_mut(), audio.as_file_mut())?;
+    drop(raw);
+
+    let fallback_stem =
+        flac_sanitize::sanitize_tag_text(&source.file_stem().unwrap_or_default().to_string_lossy());
+    let title = clean.title.unwrap_or_else(|| {
+        if fallback_stem.is_empty() {
+            "Unknown Track".to_owned()
+        } else {
+            fallback_stem
+        }
+    });
+    let artist_name = clean.artist.unwrap_or_else(|| "Unknown Artist".to_owned());
+    let album_name = clean.album.unwrap_or_else(|| "Unknown Album".to_owned());
+
+    let mut artwork = clean.cover;
+    let mut consumed_cover: Option<PathBuf> = None;
     if artwork.is_none() {
         let parent = source.parent().ok_or("download has no parent")?;
         for name in scan::COVER_NAMES {
-            match open_checked(root, &parent.join(name)) {
+            let candidate = parent.join(name);
+            match open_checked(root, &candidate) {
                 Ok(file) => {
                     let mut bytes = Vec::new();
                     file.take(scan::MAX_COVER_BYTES + 1)
                         .read_to_end(&mut bytes)?;
                     artwork = Some(bytes);
+                    consumed_cover = Some(candidate);
                     break;
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -331,10 +351,35 @@ fn stage_track(
         .as_deref()
         .map(|bytes| scan::stage_cover(bytes, covers))
         .transpose()?;
+    if let Some(cover_src) = consumed_cover
+        && let Err(error) = remove_checked(root, &cover_src)
+    {
+        tracing::warn!(path = %cover_src.display(), %error, "quarantine could not remove source cover");
+    }
+
+    let metadata = scan::Metadata {
+        title,
+        artist: artist_name,
+        album: album_name,
+        track: clean.track,
+        year: clean.year,
+        duration: clean.duration_secs,
+        rate: clean.sample_rate,
+        depth: clean.bit_depth,
+        size: clean.file_size,
+        cover: None,
+    };
     let artist = create_directory(music, music, &safe_component(&metadata.artist))?;
     let album = create_directory(music, &artist, &safe_component(&metadata.album))?;
     let title = safe_component(&metadata.title);
-    let destination = album.join(format!("{:02} - {title}.flac", metadata.track.unwrap_or(0)));
+    let file_name = format!("{:02} - {title}.flac", metadata.track.unwrap_or(0));
+    if !portable_name(&file_name) {
+        return Err("sanitized destination filename is not portable".into());
+    }
+    let destination = album.join(&file_name);
+    if destination.parent() != Some(album.as_path()) {
+        return Err("destination file escapes album directory".into());
+    }
     Ok(StagedTrack {
         audio,
         cover,
@@ -344,17 +389,18 @@ fn stage_track(
 }
 
 pub(crate) fn portable_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.ends_with(['.', ' ']) {
+        return false;
+    }
     let stem = name
         .split('.')
         .next()
         .unwrap_or_default()
         .trim_end()
         .to_ascii_uppercase();
-    !name.is_empty()
-        && !name.ends_with(['.', ' '])
-        && !name
-            .chars()
-            .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+    !name
+        .chars()
+        .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c) || flac_sanitize::is_bidi_or_format(c))
         && !matches!(
             stem.as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
@@ -372,6 +418,9 @@ pub(crate) fn portable_name(name: &str) -> bool {
 fn safe_component(label: &str) -> String {
     let mut component = String::new();
     for c in label.trim().chars() {
+        if flac_sanitize::is_bidi_or_format(c) {
+            continue;
+        }
         if component.len() + c.len_utf8() > 100 {
             break;
         }
@@ -399,6 +448,28 @@ fn is_link(metadata: &Metadata) -> bool {
         }
     }
     metadata.file_type().is_symlink()
+}
+
+fn is_dir_link(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+        metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn remove_link(path: &Path, metadata: &Metadata) -> io::Result<()> {
+    if is_dir_link(metadata) {
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 fn canonical_directory(path: &Path) -> io::Result<PathBuf> {
@@ -504,7 +575,20 @@ fn open_checked(root: &Path, path: &Path) -> io::Result<File> {
             return Err(io::Error::other("linked or replaced download"));
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let _ = before;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        if ok == 0 || info.nNumberOfLinks != 1 {
+            return Err(io::Error::other("hardlinked download rejected"));
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = before;
     Ok(file)
 }
@@ -576,9 +660,10 @@ mod tests {
                 .unwrap()
                 .ends_with(" - Fixture Track.flac")
         );
-        assert_eq!(fs::read(path).unwrap(), TONE);
+        let published_bytes = fs::read(&path).unwrap();
+        assert!(published_bytes.starts_with(b"fLaC"));
         assert!(!source.exists());
-        assert!(original_art.is_file());
+        assert!(!original_art.exists());
         let cover = PathBuf::from(cover);
         assert_eq!(cover.parent(), Some(state.covers.as_path()));
         let bytes = fs::read(cover).unwrap();

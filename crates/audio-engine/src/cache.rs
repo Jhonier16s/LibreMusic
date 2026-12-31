@@ -35,6 +35,7 @@ impl DiskCache {
     pub(crate) fn open(url: Url, cancelled: Arc<AtomicBool>) -> io::Result<Self> {
         let mut cache = Self {
             client: Client::builder()
+                .no_proxy()
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

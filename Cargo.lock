@@ -3591,6 +3591,7 @@ dependencies = [
  "serde_json",
  "shared",
  "sqlx",
+ "symphonia",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -3599,6 +3600,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

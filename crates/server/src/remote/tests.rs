@@ -17,9 +17,11 @@ fn remote_paths_are_not_local_paths() {
         "a.exe",
         "x:track.flac",
     ] {
-        assert!(Candidate::new("peer", bad, 100).is_none());
+        assert!(Candidate::new("peer", bad, 1024).is_none());
     }
-    assert!(Candidate::new("..", "track.flac", 100).is_none());
+    assert!(Candidate::new("..", "track.flac", 1024).is_none());
+    assert!(Candidate::new("peer", ".hidden.flac", 1024).is_none());
+    assert!(Candidate::new("peer", "track.flac", 12).is_none());
     assert!(Candidate::new("peer", "track.flac", u64::MAX).is_none());
     assert!(Gateway::new("https://example.org", "secret".into()).is_none());
 }
@@ -72,6 +74,7 @@ async fn search_to_sse_to_library_with_local_gateway() {
         gateway: Gateway::new(&base, "test".into()),
         complete: Some(complete),
         results: Mutex::new(None),
+        sse_slots: Arc::new(Semaphore::new(8)),
     }));
     let forbidden = router
         .clone()
@@ -132,7 +135,8 @@ async fn search_to_sse_to_library_with_local_gateway() {
                     .fetch_one(&app.db)
                     .await
                     .unwrap();
-                assert_eq!(std::fs::read(path).unwrap(), FLAC);
+                let published = std::fs::read(path).unwrap();
+                assert!(published.starts_with(b"fLaC"));
                 break;
             }
         }

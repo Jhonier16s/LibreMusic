@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -56,7 +56,8 @@ impl Candidate {
         if !safe(peer)
             || path.len() > 2048
             || !path.split(['\\', '/']).all(safe)
-            || !(4..=512 * 1024 * 1024).contains(&size)
+            || !(crate::flac_sanitize::MIN_FLAC_BYTES..=crate::flac_sanitize::MAX_FLAC_BYTES)
+                .contains(&size)
         {
             return None;
         }
@@ -81,13 +82,11 @@ struct Remote {
     gateway: Option<Gateway>,
     complete: Option<PathBuf>,
     results: Mutex<Option<(Instant, Vec<Candidate>)>>,
+    sse_slots: Arc<Semaphore>,
 }
 type Service = Arc<Remote>;
 
 fn complete_dir(app: &AppState) -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
-    }
     let root = PathBuf::from(std::env::var_os("DOWNLOADS_DIR")?)
         .canonicalize()
         .ok()?;
@@ -120,6 +119,7 @@ pub(crate) async fn router(app: AppState) -> std::result::Result<Router, sqlx::E
         app,
         gateway,
         results: Mutex::new(None),
+        sse_slots: Arc::new(Semaphore::new(8)),
     });
     if let Some(root) = service
         .complete
@@ -169,7 +169,7 @@ fn routes(service: Service) -> Router {
         .with_state(service)
 }
 
-async fn local_only(
+pub(crate) async fn local_only(
     headers: HeaderMap,
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -374,8 +374,12 @@ async fn snapshot(s: &Remote) -> std::result::Result<Vec<Download>, sqlx::Error>
         .collect())
 }
 
-async fn events(State(s): State<Service>) -> impl IntoResponse {
+async fn events(State(s): State<Service>) -> Response {
+    let Ok(permit) = Arc::clone(&s.sse_slots).try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let stream = async_stream::stream! {
+        let _permit = permit;
         let mut last=None;
         loop{
             let Ok(items)=snapshot(&s).await else {break};
@@ -387,5 +391,7 @@ async fn events(State(s): State<Service>) -> impl IntoResponse {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     };
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }

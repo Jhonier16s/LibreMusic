@@ -9,7 +9,9 @@
       "title": "LibreMusic", "width": 1180, "height": 760,
       "minWidth": 840, "minHeight": 550, "center": true
     }],
-    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost" }
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
   },
   "bundle": { "icon": ["icons/icon.ico"] }
 }

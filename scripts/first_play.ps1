@@ -45,7 +45,7 @@ try {
     $server = Start-Process (Join-Path $target 'debug/server.exe') -PassThru -NoNewWindow
     curl.exe -fsS --max-time 5 --retry 3 --retry-connrefused "$url/health" | Out-Null
     if ($LASTEXITCODE -or $server.HasExited) { throw 'No se pudo iniciar LibreMusic. Comprueba el puerto.' }
-    Invoke-RestMethod -Method Post "$url/api/library/scan" | Out-Null
+    Invoke-RestMethod -Method Post -Headers @{ 'x-libremusic' = 'desktop' } "$url/api/library/scan" | Out-Null
     $tracks = Invoke-RestMethod "$url/api/tracks"
     if (!$tracks) { throw 'No se encontro audio valido. Prueba con .\scripts\first_play.ps1 -Pick y elige otro FLAC.' }
     $tracks | Format-Table id,artist,title,duration_secs | Out-Host

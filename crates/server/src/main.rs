@@ -1,10 +1,14 @@
 mod api;
+mod flac_sanitize;
 mod quarantine;
 mod range;
 mod remote;
 mod scan;
 #[cfg(test)]
+mod security_adversarial;
+#[cfg(test)]
 mod tests;
+mod transcode;
 
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -62,6 +66,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         covers: tokio::fs::canonicalize(covers).await?,
         slskd_url: env::var("SLSKD_URL")?,
         client: reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(2))
             .build()?,
         scan_lock: Default::default(),

@@ -13,8 +13,10 @@ try {
     $desktop = Join-Path $target 'debug/libremusic.exe'
     $backend = Join-Path $target 'debug/server.exe'
     if ($Build -or !(Test-Path $desktop) -or !(Test-Path $backend)) {
-        npm.cmd --prefix apps/desktop ci --no-audit --no-fund
+        npm.cmd --prefix apps/desktop ci --no-fund
         if ($LASTEXITCODE) { throw 'No se pudieron instalar las dependencias.' }
+        npm.cmd --prefix apps/desktop audit --omit=dev
+        if ($LASTEXITCODE) { throw 'Se detectaron vulnerabilidades en dependencias del frontend.' }
         npm.cmd --prefix apps/desktop run build
         if ($LASTEXITCODE) { throw 'Error compilando la interfaz.' }
         & $cargo build --locked -p server -p libremusic --features libremusic/custom-protocol

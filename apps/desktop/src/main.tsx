@@ -47,7 +47,12 @@ function App() {
   const [group,setGroup] = useState('')
   const [busy,setBusy] = useState(true)
   const [error,setError] = useState('')
-  const [favorites,setFavorites] = useState<number[]>(() => JSON.parse(localStorage.getItem(key) || '[]'))
+  const [favorites,setFavorites] = useState<number[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || '[]')
+      return Array.isArray(parsed) && parsed.every(Number.isSafeInteger) ? parsed : []
+    } catch { return [] }
+  })
   const [current,setCurrent] = useState<Track>()
   const [collection,setCollection] = useState<Collection | null>(() => {
     try { return readLists(localStorage.getItem(storageKey)) } catch { return null }

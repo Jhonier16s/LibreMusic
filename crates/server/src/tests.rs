@@ -63,6 +63,9 @@ async fn request(
     range: Option<&str>,
 ) -> axum::response::Response {
     let mut builder = Request::builder().method(method).uri(uri);
+    if method == "POST" {
+        builder = builder.header("x-libremusic", "desktop");
+    }
     if let Some(r) = range {
         builder = builder.header(header::RANGE, r);
     }

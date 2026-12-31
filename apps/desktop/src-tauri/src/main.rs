@@ -38,7 +38,12 @@ type Request = (Command, mpsc::Sender<Reply>);
 
 fn control(engine: &mut AudioEngine, base: &str, cmd: Command) -> Reply {
     match cmd {
-        Command::Play(id) => engine.play(&format!("{base}/stream/{id}")),
+        Command::Play(id) => {
+            if id <= 0 {
+                return Err("Identificador de pista no válido".into());
+            }
+            engine.play(&format!("{base}/stream/{id}"))
+        }
         Command::Seek(t) => engine.seek(Duration::try_from_secs_f64(t).map_err(|e| e.to_string())?),
         Command::Volume(v) => engine.set_volume(v),
         other => {
@@ -87,6 +92,7 @@ async fn library(app: State<'_, App>, scan: bool) -> Result<Vec<Track>, String> 
         send(
             app.client
                 .post(format!("{}/library/scan", app.base))
+                .header("x-libremusic", "desktop")
                 .timeout(Duration::from_secs(600)),
         )
         .await?;
@@ -165,6 +171,9 @@ async fn remote_events(
 
 #[tauri::command]
 async fn cover(app: State<'_, App>, id: i64) -> Result<tauri::ipc::Response, String> {
+    if id <= 0 {
+        return Err("Identificador de carátula no válido".into());
+    }
     let bytes = send(app.client.get(format!("{}/covers/{id}", app.base)))
         .await?
         .bytes()

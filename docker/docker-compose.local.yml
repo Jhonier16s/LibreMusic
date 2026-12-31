@@ -5,14 +5,20 @@ services:
     user: "1000:1000"
     command: ["./slskd", "--downloads", "/downloads/complete", "--incomplete", "/downloads/incomplete"]
     restart: "no"
+    read_only: true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:5030:5030"
     volumes:
-      - ../data/downloads:/downloads
+      - ../data/downloads/complete:/downloads/complete
+      - ../data/downloads/incomplete:/downloads/incomplete
     tmpfs:
-      - /app:uid=1000,gid=1000,mode=0700
+      - /app:uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev,size=32m
+      - /tmp:uid=1000,gid=1000,mode=0700,nosuid,nodev,size=128m
     environment:
       DOTNET_BUNDLE_EXTRACT_BASE_DIR: /tmp/.net
       SLSKD_PASSWORD: ${SLSKD_PASSWORD:?Ejecuta scripts/setup.ps1 desde la raíz}

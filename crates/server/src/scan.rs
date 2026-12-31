@@ -16,11 +16,12 @@ use shared::ScanResult;
 use sqlx::SqliteConnection;
 use walkdir::WalkDir;
 
-use crate::AppState;
+use crate::{AppState, flac_sanitize};
 
 pub(crate) type ScanError = Box<dyn std::error::Error + Send + Sync>;
 
-pub(crate) const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_COVER_BYTES: u64 = flac_sanitize::MAX_COVER_BYTES as u64;
+const MAX_COVER_DIM: u32 = 4096;
 pub(crate) const COVER_NAMES: [&str; 5] = [
     "cover.jpg",
     "cover.jpeg",
@@ -34,11 +35,11 @@ pub(crate) struct Metadata {
     pub(crate) artist: String,
     pub(crate) album: String,
     pub(crate) track: Option<i64>,
-    year: Option<i64>,
-    duration: f64,
-    rate: i64,
-    depth: i64,
-    size: i64,
+    pub(crate) year: Option<i64>,
+    pub(crate) duration: f64,
+    pub(crate) rate: i64,
+    pub(crate) depth: i64,
+    pub(crate) size: i64,
     pub(crate) cover: Option<Vec<u8>>,
 }
 
@@ -47,6 +48,10 @@ pub(crate) fn inspect_flac(
     source: &Path,
     strict: bool,
 ) -> Result<Metadata, ScanError> {
+    let raw_size = file.metadata()?.len();
+    if raw_size > flac_sanitize::MAX_FLAC_BYTES {
+        return Err("FLAC exceeds maximum allowed size".into());
+    }
     file.rewind()?;
     let mut magic = [0; 4];
     file.read_exact(&mut magic)?;
@@ -58,7 +63,7 @@ pub(crate) fn inspect_flac(
     if strict {
         options = options.parsing_mode(ParsingMode::Strict);
     }
-    let size = i64::try_from(file.metadata()?.len())?;
+    let size = i64::try_from(raw_size)?;
     let tagged = Probe::new(file)
         .set_file_type(FileType::Flac)
         .options(options)
@@ -72,13 +77,18 @@ pub(crate) fn inspect_flac(
     }
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let fallback = |s: Option<std::borrow::Cow<'_, str>>, default: &str| {
-        s.map(|v| v.into_owned())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| default.to_owned())
+        s.map(|v| flac_sanitize::sanitize_tag_text(&v))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| flac_sanitize::sanitize_tag_text(default))
     };
+    let stem = source.file_stem().unwrap_or_default().to_string_lossy();
     let title = fallback(
         tag.and_then(|t| t.title()),
-        &source.file_stem().unwrap_or_default().to_string_lossy(),
+        if stem.trim().is_empty() {
+            "Unknown Track"
+        } else {
+            &stem
+        },
     );
     let artist = fallback(tag.and_then(|t| t.artist()), "Unknown Artist");
     let album = fallback(tag.and_then(|t| t.album()), "Unknown Album");
@@ -103,6 +113,10 @@ pub(crate) fn inspect_flac(
 }
 
 fn inspect(path: &Path, root: &Path) -> Result<(PathBuf, Metadata), ScanError> {
+    let link_meta = std::fs::symlink_metadata(path)?;
+    if !link_meta.is_file() || link_meta.file_type().is_symlink() {
+        return Err("non-regular or linked file".into());
+    }
     let path = path.canonicalize()?;
     if !path.starts_with(root) {
         return Err("path outside music directory".into());
@@ -113,15 +127,20 @@ fn inspect(path: &Path, root: &Path) -> Result<(PathBuf, Metadata), ScanError> {
     {
         metadata.cover = COVER_NAMES.into_iter().find_map(|name| {
             let candidate = parent.join(name);
-            let metadata = std::fs::symlink_metadata(&candidate).ok()?;
-            if !metadata.is_file() || metadata.len() > MAX_COVER_BYTES {
+            let meta = std::fs::symlink_metadata(&candidate).ok()?;
+            if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_COVER_BYTES {
                 return None;
             }
             let canonical = candidate.canonicalize().ok()?;
             if !canonical.starts_with(root) {
                 return None;
             }
-            std::fs::read(canonical).ok()
+            let file = File::open(canonical).ok()?;
+            let mut bytes = Vec::new();
+            file.take(MAX_COVER_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() as u64 <= MAX_COVER_BYTES).then_some(bytes)
         });
     }
     Ok((path, metadata))
@@ -155,14 +174,28 @@ pub(crate) async fn index(
 }
 
 pub(crate) fn stage_cover(bytes: &[u8], root: &Path) -> Result<tempfile::NamedTempFile, ScanError> {
-    if bytes.len() as u64 > MAX_COVER_BYTES {
-        return Err("cover too large".into());
+    if bytes.is_empty() || bytes.len() as u64 > MAX_COVER_BYTES {
+        return Err("cover size out of bounds".into());
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(10000);
-    limits.max_image_height = Some(10000);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(MAX_COVER_DIM);
+    limits.max_image_height = Some(MAX_COVER_DIM);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+
+    let mut probe = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    if !matches!(
+        probe.format(),
+        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)
+    ) {
+        return Err("unsupported cover image format".into());
+    }
+    probe.limits(limits.clone());
+    let (w, h) = probe.into_dimensions()?;
+    if w == 0 || h == 0 || w > MAX_COVER_DIM || h > MAX_COVER_DIM {
+        return Err("cover dimensions out of bounds".into());
+    }
+
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     reader.limits(limits);
     let img = reader.decode()?.thumbnail(800, 800);
     let mut output = tempfile::NamedTempFile::new_in(root)?;

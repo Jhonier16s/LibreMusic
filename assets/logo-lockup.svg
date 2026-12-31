@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 240" width="760" height="240" role="img" aria-label="LibreMusic">
+  <defs>
+    <linearGradient id="banner-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171925"/>
+      <stop offset="100%" stop-color="#11131a"/>
+    </linearGradient>
+    <radialGradient id="banner-glow" cx="14%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#c5b4ff" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#11131a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="outer-arc" x1="15%" y1="10%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#f2edff"/>
+      <stop offset="52%" stop-color="#c5b4ff"/>
+      <stop offset="100%" stop-color="#a28bfa"/>
+    </linearGradient>
+    <linearGradient id="inner-arc" x1="20%" y1="12%" x2="85%" y2="88%">
+      <stop offset="0%" stop-color="#a994f7"/>
+      <stop offset="100%" stop-color="#765cd4"/>
+    </linearGradient>
+    <linearGradient id="play-fill" x1="0%" y1="15%" x2="100%" y2="85%">
+      <stop offset="0%" stop-color="#f5f2ff"/>
+      <stop offset="100%" stop-color="#c5b4ff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dark ink banner -->
+  <rect width="760" height="240" rx="28" fill="url(#banner-bg)"/>
+  <rect width="760" height="240" rx="28" fill="url(#banner-glow)"/>
+  <rect x="1.5" y="1.5" width="757" height="237" rx="26.5" fill="none" stroke="#c5b4ff" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <!-- Scaled mark (center at 128, 120) -->
+  <g transform="translate(128, 120) scale(0.385) translate(-246, -256)">
+    <path
+      d="M 391.96 347.71 A 164 164 0 1 1 391.96 164.29"
+      fill="none"
+      stroke="url(#outer-arc)"
+      stroke-width="34"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 333.69 331.02 A 108 108 0 1 1 333.69 180.98"
+      fill="none"
+      stroke="url(#inner-arc)"
+      stroke-width="26"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 232 206.4 L 318 256 L 232 305.6 Z"
+      fill="url(#play-fill)"
+      stroke="url(#play-fill)"
+      stroke-width="22"
+      stroke-linejoin="round"
+    />
+  </g>
+
+  <!-- Wordmark -->
+  <text
+    x="234"
+    y="131"
+    font-family="'Segoe UI Variable Display', 'Segoe UI', Inter, system-ui, -apple-system, sans-serif"
+    font-size="92"
+    letter-spacing="-2.4"
+  ><tspan font-weight="700" fill="#f5f5fa">Libre</tspan><tspan font-weight="400" fill="#c5b4ff">Music</tspan></text>
+
+  <!-- Subtle tagline -->
+  <text
+    x="238"
+    y="174"
+    font-family="'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif"
+    font-size="22"
+    font-weight="500"
+    letter-spacing="2.8"
+    fill="#b5b7c6"
+  >LOSSLESS &#x00B7; SELF-HOSTED</text>
+</svg>

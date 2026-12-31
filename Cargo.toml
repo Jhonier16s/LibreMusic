@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shared", "crates/server", "crates/audio-engine"]
+members = ["crates/shared", "crates/server", "crates/audio-engine", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.0.1"

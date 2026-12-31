@@ -1,0 +1,9 @@
+/data/
+/target/
+/apps/desktop/src-tauri/gen/
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+*.log

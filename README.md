@@ -41,12 +41,14 @@ Solo para material propio, libre o que tengas permiso de descargar. Soulseek es 
 
 2. Ejecuta `.\scripts\setup.ps1` y después `.\scripts\desktop.ps1` (añade `-Build` si cambió el código). No recrees el contenedor durante una transferencia: su estado interno es temporal.
 3. Pulsa **Buscar en red**, escribe al menos tres caracteres y pulsa **Buscar FLAC**. La búsqueda local nunca se envía automáticamente. Solo se ofrecen resultados FLAC de hasta 512 MiB. Los identificadores caducan tras diez minutos o al completar otra búsqueda.
-4. Selecciona **Descargar** y confirma el permiso. En **Descargas** verás la cola y el progreso. Tras la verificación se habilita **Reproducir**. No hay reproducción directa desde un par.
+4. Elige **Escuchar** o **Descargar** y confirma que tienes permiso. En **Descargas** verás el progreso. En ambos casos se transfiere y verifica el FLAC completo antes de reproducirlo. No hay reproducción directa desde un par.
+   - **Escuchar** inicia la reproducción automáticamente sin añadir la pista a la biblioteca. Solo se admite una escucha temporal a la vez. Usa la **X** de la barra inferior para terminarla. Al terminar o cambiar de pista se libera la copia temporal; el servidor también la descarta tras 30 minutos sin lecturas.
+   - **Descargar** guarda la pista en la biblioteca y habilita **Reproducir**.
 5. Para volver al modo local, cambia `SLSKD_NO_CONNECT=true`, cierra la aplicación y vuelve a ejecutar `.\scripts\setup.ps1`.
 
 Reserva `data/downloads` **exclusivamente** para cuarentena. No guardes documentos allí: se eliminan archivos no permitidos y FLAC rechazados. `incomplete/` pertenece a slskd; `complete/` se revisa antes de publicar en `data/music`. Si no hay resultados, comprueba la sesión en `http://127.0.0.1:5030` (usuario local `slskd`).
 
-Para verificar el flujo sin red P2P, con Python 3 y los binarios ya compilados, ejecuta `powershell.exe -NoProfile -File scripts/verify_remote.ps1`. Usa un perfil, una base de datos y un tono de prueba aislados. No interactúes con la ventana de prueba.
+Para verificar el flujo sin red P2P, con Python 3 y los binarios ya compilados, ejecuta `powershell.exe -NoProfile -File scripts/verify_remote.ps1`. Añade `-Listen` para verificar la escucha temporal y su limpieza. Usa un perfil, una base de datos y un tono de prueba aislados. No interactúes con la ventana de prueba.
 
 ## La experiencia que queremos construir
 

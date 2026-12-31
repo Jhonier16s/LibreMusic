@@ -69,10 +69,13 @@ pub struct RemoteFile {
 pub struct DownloadRequest {
     pub id: String,
     pub authorized: bool,
+    #[serde(default)]
+    pub temporary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Download {
+    pub temporary: bool,
     pub id: String,
     pub name: String,
     pub size: u64,

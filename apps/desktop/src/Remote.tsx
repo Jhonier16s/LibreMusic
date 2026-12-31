@@ -7,7 +7,8 @@ const states = {
   pending: 'Solicitando', queued: 'En cola', downloading: 'Descargando',
   verifying: 'Verificando FLAC', ready: 'En tu biblioteca', failed: 'No se pudo importar',
 }
-type Transfer = Omit<FileResult, 'peer'> & {
+export type Transfer = Omit<FileResult, 'peer'> & {
+  temporary: boolean
   state: keyof typeof states; received: number; track_id: number | null; message: string | null
 }
 const size = (n: number) => `${(n / 1048576).toLocaleString('es', {maximumFractionDigits: 1})} MB`
@@ -25,7 +26,7 @@ export function useTransfers(refresh: () => void) {
         if (disposed) return
         setConnected(true)
         setJobs(items)
-        const ready = items.filter(t => t.state === 'ready' && !imported.has(t.id))
+        const ready = items.filter(t => !t.temporary && t.state === 'ready' && !imported.has(t.id))
         if (ready.length) {
           ready.forEach(t => imported.add(t.id))
           refresh()
@@ -43,7 +44,9 @@ export function useTransfers(refresh: () => void) {
   return { jobs, connected }
 }
 
-export function Remote({ view, query, transfers, showDownloads, play }: {
+export function Remote({ view, query, transfers, showDownloads, play, listen, listening }: {
+  listen: (id: string) => void
+  listening?: string
   view: 'results' | 'downloads' | null
   query: string
   transfers: ReturnType<typeof useTransfers>
@@ -57,6 +60,8 @@ export function Remote({ view, query, transfers, showDownloads, play }: {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState<FileResult>()
+  const [temporary, setTemporary] = useState(false)
+  const activeListen = jobs.some(t=>t.temporary && t.state!=='failed')
   const consent = useRef<HTMLDialogElement>(null)
 
   async function search() {
@@ -71,7 +76,8 @@ export function Remote({ view, query, transfers, showDownloads, play }: {
     if (!chosen || sending) return
     setSending(true); setError('')
     try {
-      await invoke('remote_download', {request: {id: chosen.id, authorized: true}})
+      await invoke('remote_download', {request: {id: chosen.id, authorized: true, temporary}})
+      if (temporary) listen(chosen.id)
       showDownloads()
     } catch (e) { setError(String(e)) }
     finally { consent.current?.close(); setSending(false) }
@@ -88,10 +94,11 @@ export function Remote({ view, query, transfers, showDownloads, play }: {
       return <div className="transfer" key={t.id}>
         <Music2/>
         <div><strong title={t.name}>{t.name}</strong>
-          <span>{t.message || states[t.state]} · {size(t.size)} {active && ` · ${percent}%`}</span>
+          <span>{t.temporary && 'Escucha temporal · '}{t.message || (t.temporary && t.state==='ready' ? 'FLAC verificado' : states[t.state])} · {size(t.size)} {active && ` · ${percent}%`}</span>
           {active && <progress aria-label={t.name} max={t.size} value={t.received}/>}
         </div>
         {t.state==='ready' && t.track_id && <button className="primary" onClick={()=>play(t.track_id!)}><Play/>Reproducir</button>}
+        {t.temporary && t.state==='ready' && listening!==t.id && <button onClick={()=>listen(t.id)}><Play/>Escuchar</button>}
       </div>
     })}</div>
   </>
@@ -109,15 +116,19 @@ export function Remote({ view, query, transfers, showDownloads, play }: {
       return <div key={file.id} className="transfer">
         <Globe/>
         <div><strong title={file.name}>{file.name}</strong><span>{file.peer} · {size(file.size)}</span></div>
-        {job ? <button onClick={showDownloads}>{states[job.state]}</button> :
-          <button onClick={()=>{setChosen(file); consent.current?.showModal()}}><Download/>Descargar</button>}
+        {job ? <button onClick={showDownloads}>{job.temporary?'Escucha temporal':states[job.state]}</button> : <>
+          <button disabled={activeListen} title={activeListen?'Termina la escucha actual primero':undefined} onClick={()=>{setTemporary(true);setChosen(file); consent.current?.showModal()}}><Play/>Escuchar</button>
+          <button onClick={()=>{setTemporary(false);setChosen(file); consent.current?.showModal()}}><Download/>Descargar</button>
+        </>}
       </div>
     })}</div>
     <dialog ref={consent} aria-labelledby="confirm-title" onCancel={e=>{if(sending)e.preventDefault()}}>
-      <h2 id="confirm-title">Descargar FLAC<button title="Cancelar" disabled={sending} onClick={()=>consent.current?.close()}><X/></button></h2>
+      <h2 id="confirm-title">{temporary?'Escuchar sin guardar':'Descargar FLAC'}<button title="Cancelar" disabled={sending} onClick={()=>consent.current?.close()}><X/></button></h2>
       <p>{chosen?.name}</p>
-      <p className="my-4">Confirma que tienes permiso para descargar este archivo. Podrás reproducirlo cuando termine la verificación.</p>
-      <button className="primary" disabled={sending} onClick={download}>{sending?'Solicitando…':'Tengo permiso, descargar'}</button>
+      <p className="my-4">{temporary
+        ? 'Se descargará una copia temporal. Sonará al verificar el FLAC completo y se borrará al terminar, sin añadirlo a tu biblioteca.'
+        : 'Confirma que tienes permiso para descargar este archivo. Podrás reproducirlo cuando termine la verificación.'}</p>
+      <button className="primary" disabled={sending} onClick={download}>{sending?'Solicitando…':temporary?'Tengo permiso, escuchar':'Tengo permiso, descargar'}</button>
     </dialog>
   </>
 }

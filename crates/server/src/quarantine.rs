@@ -95,6 +95,27 @@ pub(crate) async fn ingest(
     .map_err(|error| error.to_string())?
 }
 
+/// Use the same full validation as an import, but never publish into the library.
+pub(crate) async fn listen(
+    s: &AppState,
+    complete: PathBuf,
+    name: String,
+    size: u64,
+) -> Result<File, scan::ScanError> {
+    let _guard = s.scan_lock.lock().await;
+    tokio::task::spawn_blocking(move || {
+        if !portable_name(&name) {
+            return Err("invalid download basename".into());
+        }
+        let scratch = tempfile::tempdir()?;
+        let (track, source, root) =
+            stage_download(&complete, &name, size, scratch.path(), scratch.path())?;
+        remove_checked(&root, &source)?;
+        Ok(track.audio.into_file())
+    })
+    .await?
+}
+
 async fn ingest_locked(
     s: &AppState,
     complete: &Path,

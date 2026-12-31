@@ -1,4 +1,5 @@
 # Run in a fresh PowerShell process, after building desktop.ps1 -Build.
+param([switch]$Listen)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 $root = New-Item -Type Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "libremusic-qa-$([guid]::NewGuid())")
@@ -60,13 +61,39 @@ try {
         Start-Sleep -Milliseconds 100
     }
     $env:SLSKD_URL = "http://127.0.0.1:$(Get-Content $portFile)"
-    $server = Start-Process target/debug/server.exe -NoNewWindow -PassThru
+    $log = Join-Path $root.FullName 'server.log'
+    $oldLog = $env:RUST_LOG
+    $env:RUST_LOG='info,server::remote::listen=debug'
+    try {
+        $server = Start-Process target/debug/server.exe -NoNewWindow -PassThru -RedirectStandardOutput $log
+    } finally { $env:RUST_LOG=$oldLog }
     curl.exe -fsS --max-time 5 --retry 3 --retry-connrefused "http://$env:SERVER_ADDR/health" | Out-Null
     if ($LASTEXITCODE -or $server.HasExited) { throw 'Test server failed' }
     $desktop = Start-Process target/debug/libremusic.exe -PassThru
     Click 'Buscar en red'
+    Wait-Element 'Mi biblioteca' -Button | Out-Null
     (Wait-Element 'Buscar').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('tono')
     Click 'Buscar FLAC'
+    if ($Listen) {
+        Click 'Escuchar'
+        Click 'Tengo permiso, escuchar'
+        Wait-Element 'tono.flac' | Out-Null
+        $until = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            $jobs = python -c "import sqlite3,os; print(sqlite3.connect(os.environ['DATABASE_PATH']).execute('SELECT COUNT(*) FROM downloads').fetchone()[0])"
+            if ($LASTEXITCODE) { throw 'Cannot inspect smoke database' }
+            if ($jobs -eq '0' -and !(Test-Path "$env:DOWNLOADS_DIR\complete\tono.flac") -and
+                (Select-String -Quiet -Path $log -Pattern 'temporary FLAC first block served')) { break }
+            if ([DateTime]::UtcNow -gt $until) { throw 'Temporary session not released' }
+            Start-Sleep -Milliseconds 150
+        } while ($true)
+        $tracks = Invoke-RestMethod "http://$env:SERVER_ADDR/api/tracks"
+        if ($tracks.Count -or (Get-ChildItem -Force $env:MUSIC_DIR) -or (Get-ChildItem -Force $env:COVERS_DIR)) {
+            throw 'Temporary playback modified the library'
+        }
+        Write-Host 'OK: temporary listening released without library changes'
+        return
+    }
     Click 'Descargar'
     Click 'Tengo permiso, descargar'
     Wait-Element 'Descargas' | Out-Null

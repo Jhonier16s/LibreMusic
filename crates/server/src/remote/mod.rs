@@ -1,3 +1,4 @@
+mod listen;
 mod slskd;
 #[cfg(test)]
 mod tests;
@@ -84,6 +85,7 @@ struct Remote {
     complete: Option<PathBuf>,
     results: Mutex<Option<(Instant, Vec<Candidate>)>>,
     sse_slots: Arc<Semaphore>,
+    listening: Mutex<Option<listen::Session>>,
 }
 type Service = Arc<Remote>;
 
@@ -121,6 +123,7 @@ pub(crate) async fn router(app: AppState) -> std::result::Result<Router, sqlx::E
         gateway,
         results: Mutex::new(None),
         sse_slots: Arc::new(Semaphore::new(8)),
+        listening: Mutex::new(None),
     });
     if let Some(root) = service
         .complete
@@ -135,11 +138,14 @@ pub(crate) async fn router(app: AppState) -> std::result::Result<Router, sqlx::E
             }
         });
     }
+    sqlx::query("DELETE FROM downloads WHERE temporary=1 AND state IN ('ready','failed')")
+        .execute(&service.app.db)
+        .await?;
     if service.complete.is_none() || service.gateway.is_none() {
         return Ok(routes(service));
     }
     let unfinished = sqlx::query(
-        "SELECT id,peer,remote_path,size,state FROM downloads WHERE state NOT IN ('ready','failed')",
+        "SELECT id,peer,remote_path,size,state,temporary FROM downloads WHERE state NOT IN ('ready','failed')",
     )
     .fetch_all(&service.app.db)
     .await?;
@@ -155,7 +161,7 @@ pub(crate) async fn router(app: AppState) -> std::result::Result<Router, sqlx::E
             } else {
                 Step::Resume
             };
-            launch(service.clone(), file, step);
+            launch(service.clone(), file, step, row.get("temporary"));
         }
     }
     Ok(routes(service))
@@ -166,6 +172,10 @@ fn routes(service: Service) -> Router {
         .route("/api/remote/search", post(search))
         .route("/api/remote/download", post(download))
         .route("/api/remote/events", get(events))
+        .route(
+            "/api/remote/listen/{id}",
+            get(listen::stream).delete(listen::release),
+        )
         .layer(axum::middleware::from_fn(local_only))
         .with_state(service)
 }
@@ -243,8 +253,8 @@ async fn download(
         .ok_or(Failure("El resultado ha caducado. Vuelve a buscar."))?;
     let item = &file.item;
     let insert = sqlx::query(
-        "INSERT INTO downloads(id,peer,remote_path,name,size,state)
-         SELECT ?,?,?,?,?,'pending' WHERE
+        "INSERT INTO downloads(id,peer,remote_path,name,size,temporary,state)
+         SELECT ?,?,?,?,?,?,'pending' WHERE
          (SELECT count(*) FROM downloads WHERE state NOT IN ('failed','ready')) < 4",
     )
     .bind(&item.id)
@@ -252,13 +262,14 @@ async fn download(
     .bind(&file.path)
     .bind(&item.name)
     .bind(item.size as i64)
+    .bind(req.temporary)
     .execute(&s.app.db)
     .await
     .map_err(|e| {
         if e.as_database_error()
             .is_some_and(|e| e.is_unique_violation())
         {
-            Failure("La descarga ya existe. Consulta Descargas o vuelve a buscar.")
+            Failure("Ya hay una transferencia o escucha activa. Consulta Descargas.")
         } else {
             DB_ERROR
         }
@@ -269,7 +280,7 @@ async fn download(
         ));
     }
     drop(cache);
-    launch(s, file, Step::New);
+    launch(s, file, Step::New, req.temporary);
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -280,11 +291,11 @@ enum Step {
     Verify,
 }
 
-fn launch(s: Service, file: Candidate, step: Step) {
+fn launch(s: Service, file: Candidate, step: Step, temporary: bool) {
     tokio::spawn(async move {
-        let result = transfer(&s, &file, step).await;
+        let result = transfer(&s, &file, step, temporary).await;
         let (state, track, message) = match result {
-            Ok(id) => ("ready", Some(id), None),
+            Ok(id) => ("ready", id, None),
             Err(error) => ("failed", None, Some(error.0)),
         };
         if let Err(error) =
@@ -301,7 +312,12 @@ fn launch(s: Service, file: Candidate, step: Step) {
     });
 }
 
-async fn transfer(s: &Remote, file: &Candidate, step: Step) -> Result<i64> {
+async fn transfer(
+    s: &Service,
+    file: &Candidate,
+    step: Step,
+    temporary: bool,
+) -> Result<Option<i64>> {
     let gateway = s.gateway.as_ref().ok_or(DISABLED)?;
     let complete = s
         .complete
@@ -328,8 +344,13 @@ async fn transfer(s: &Remote, file: &Candidate, step: Step) -> Result<i64> {
         }
         monitor(s, gateway, &token, file).await?;
     }
+    if temporary {
+        listen::prepare(s, complete, &file.item).await?;
+        return Ok(None);
+    }
     crate::quarantine::ingest(&s.app, complete, &file.item.name, file.item.size)
         .await
+        .map(Some)
         .map_err(|_| Failure("La cuarentena no pudo validar o importar el archivo."))
 }
 
@@ -374,14 +395,15 @@ async fn monitor(s: &Remote, gateway: &Gateway, token: &str, file: &Candidate) -
 
 async fn snapshot(s: &Remote) -> std::result::Result<Vec<Download>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id,name,size,received,state,track_id,message FROM downloads
-        ORDER BY (state IN ('ready','failed')), rowid DESC LIMIT 100",
+        "SELECT id,name,size,received,state,track_id,message,temporary FROM downloads
+        ORDER BY (state IN ('ready','failed') AND NOT (temporary AND state='ready')), rowid DESC LIMIT 100",
     )
     .fetch_all(&s.app.db)
     .await?;
     Ok(rows
         .into_iter()
         .map(|row| Download {
+            temporary: row.get("temporary"),
             id: row.get("id"),
             name: row.get("name"),
             size: row.get::<i64, _>("size") as u64,

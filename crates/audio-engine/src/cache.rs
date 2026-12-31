@@ -69,9 +69,13 @@ impl DiskCache {
 
     fn fetch_once(&mut self, start: u64, end: u64) -> io::Result<()> {
         self.check_cancelled()?;
-        let mut response = self
-            .client
-            .get(self.url.clone())
+        let mut request = self.client.get(self.url.clone());
+        if self.url.host_str() == Some("127.0.0.1")
+            && self.url.path().starts_with("/api/remote/listen/")
+        {
+            request = request.header("x-libremusic", "desktop");
+        }
+        let mut response = request
             .header(RANGE, format!("bytes={start}-{end}"))
             .send()
             .map_err(transfer_error)?;

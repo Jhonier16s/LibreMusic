@@ -8,14 +8,14 @@ import {
   ArrowDown, ArrowUp, Ellipsis, ListPlus, Pencil, Plus, Trash2, ListEnd, Download, Globe
 } from 'lucide-react'
 import { enqueue, move, readLists, saveName, storageKey, type Collection } from './lists'
-import { Remote, useTransfers } from './Remote'
+import { Remote, useTransfers, type Transfer } from './Remote'
 import './style.css'
 
 type Track = {
   id: number; title: string; artist: string; album: string; album_id: number
   duration_secs: number; bit_depth: number; sample_rate: number
 }
-type Snapshot = { state: string; position: number; error: string | null }
+type Snapshot = { state: string; position: number; error: string | null; duration?: number }
 const pages = { Inicio: House, Canciones: Music2, Álbumes: Disc3, Artistas: Mic2, Favoritos: Heart, Playlists: ListMusic, Cola: ListEnd, Descargas: Download }
 type Page = keyof typeof pages
 const time = (s: number) => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`
@@ -105,6 +105,27 @@ function App() {
   }
   useEffect(() => { void load() }, [])
   const transfers = useTransfers(()=>void load())
+  const [pendingListen, setPendingListen] = useState<string>()
+  const [listening, setListening] = useState<Transfer>()
+  useEffect(()=>{
+    const job = transfers.jobs.find(t=>t.id===pendingListen && t.temporary)
+    if (!job) return
+    if (job.state==='failed') setPendingListen(undefined)
+    if (job.state!=='ready') return
+    setPendingListen(undefined)
+    setCurrent(undefined); setSeek(undefined); setError('')
+    setListening(job)
+    setSnapshot({state:'Buffering',position:0,error:null})
+    void command('listen',job.id)
+  },[pendingListen, transfers.jobs])
+  useEffect(()=>{
+    if (!listening) return
+    return ()=>{void invoke('release_listen',{id:listening.id}).catch(e=>setError(String(e)))}
+  },[listening])
+  function endListen() {
+    setSnapshot({state:'Stopped',position:0,error:null})
+    setListening(undefined); setSeek(undefined); void command('stop')
+  }
   useEffect(() => { scroll.current?.scrollTo(0,0) },[query,page,group,selected])
   function navigate(p: Page) { setPage(p); setNetwork(false); setQuery(''); setGroup(''); setSelected('') }
   function save(changes: Partial<Collection>) {
@@ -147,7 +168,7 @@ function App() {
     localStorage.setItem(key,JSON.stringify(next))
     setFavorites(next)
   }
-  async function command(op:string,value?:number) {
+  async function command(op:string,value?:number|string) {
     const token = op === 'status' ? generation.current : ++generation.current
     try {
       const result = await invoke<Snapshot>('player',{cmd:{op,value}})
@@ -155,9 +176,14 @@ function App() {
         setSnapshot(result)
         if (result.error) setError(result.error)
       }
-    } catch(e) { setError(String(e)) }
+    } catch(e) {
+      if (token !== generation.current) return
+      setError(String(e))
+      if (op==='listen') endListen()
+    }
   }
   function play(t: Track, order = list) {
+    setPendingListen(undefined); setListening(undefined)
     setCurrent(t); setSeek(undefined); setError('')
     if (order!==list || !list.length || collection?.queue===null)
       save({queue:(order.length?order:tracks).map(track=>track.id)})
@@ -166,7 +192,7 @@ function App() {
   function toggle() {
     if (playing) void command('pause')
     else if (snapshot.state === 'Paused') void command('resume')
-    else if (featured) play(featured)
+    else if (!listening && featured) play(featured)
   }
   function skip(step:number, auto=false) {
     if (!featured || !list.length) return
@@ -177,6 +203,7 @@ function App() {
     play(list[(i+offset+list.length)%list.length])
   }
   useEffect(() => {
+    if (listening && ['Finished','Failed'].includes(snapshot.state)) { endListen(); return }
     if (snapshot.state === 'Finished') { skip(1,true); return }
     if (!playing) return
     const timer = window.setInterval(async () => {
@@ -185,7 +212,7 @@ function App() {
       try { await command('status') } finally { polling.current = false }
     },300)
     return () => clearInterval(timer)
-  },[snapshot.state,current])
+  },[snapshot.state,current,listening])
   useEffect(() => {
     const keydown = (e:KeyboardEvent) => {
       if (e.ctrlKey && e.key==='f') { e.preventDefault(); search.current?.focus() }
@@ -200,7 +227,7 @@ function App() {
       onClick={()=>like(t.id)}><Heart fill={liked?'currentColor':'none'}/></button>
   }
   const position = seek ?? snapshot.position
-  const duration = featured?.duration_secs || 0
+  const duration = (listening ? snapshot.duration : featured?.duration_secs) || 0
   const level = muted ? 0 : volume
   const ids = playlist?.ids ?? list.map(t=>t.id)
   const queueIds = list.map(t=>t.id)
@@ -222,13 +249,14 @@ function App() {
       </header>
       {error && <div role="alert">{error}<button title="Cerrar" onClick={()=>setError('')}><X/></button></div>}
       <Remote view={remoteView} query={query} transfers={transfers} showDownloads={()=>navigate('Descargas')}
+        listen={setPendingListen} listening={listening?.id}
         play={id=>{
           const song=index.get(id)
           if (!song) return setError('Pista no disponible. Actualiza la biblioteca.')
           play(song,tracks);navigate('Inicio')
         }}/>
       {!remoteView && <>
-      {home && featured && <section className="feature">
+      {home && !listening && featured && <section className="feature">
         <h1>{featured.title}</h1>
         <p>{featured.artist} · {featured.album}</p>
         <div className="flex items-center gap-4">
@@ -319,17 +347,19 @@ function App() {
       {problem && <p role="alert">{problem}</p>}
     </dialog>
     <footer>
-      <div className="name">{featured && <><Art track={featured}/><span><strong>{featured.title}</strong>{featured.artist}</span>{favorite(featured)}</>}</div>
+      <div className="name">{listening
+        ? <><Globe/><span><strong>{listening.name}</strong>Escucha temporal</span><button title="Terminar escucha" aria-label="Terminar escucha" onClick={endListen}><X/></button></>
+        : featured && <><Art track={featured}/><span><strong>{featured.title}</strong>{featured.artist}</span>{favorite(featured)}</>}</div>
       <div>
         <div className="transport">
           <button title="Aleatorio" aria-pressed={shuffle} onClick={()=>setShuffle(!shuffle)}><Shuffle/></button>
           <button title="Anterior" disabled={!featured} onClick={()=>skip(-1)}><SkipBack/></button>
-          <button className="primary round" title={playing?'Pausar':'Reproducir'} disabled={!featured} onClick={toggle}>{playing?<Pause/>:<Play/>}</button>
+          <button className="primary round" title={playing?'Pausar':'Reproducir'} disabled={!featured && !listening} onClick={toggle}>{playing?<Pause/>:<Play/>}</button>
           <button title="Siguiente" disabled={!featured} onClick={()=>skip(1)}><SkipForward/></button>
           <button title={['Sin repetición','Repetir cola','Repetir pista'][repeat]} aria-pressed={repeat!==0} onClick={()=>setRepeat((repeat+1)%3)}>{repeat===2?<Repeat1/>:<Repeat/>}</button>
         </div>
         <div className="timeline">{time(position)}
-          <input type="range" aria-label="Posición" disabled={!current || snapshot.state==='Finished'} min="0" max={duration} step="0.1" value={position}
+          <input type="range" aria-label="Posición" disabled={(!current && !listening) || !duration || snapshot.state==='Finished'} min="0" max={duration} step="0.1" value={position}
             onChange={e=>setSeek(+e.target.value)} onPointerCancel={()=>setSeek(undefined)}
             onPointerUp={e=>{void command('seek',+e.currentTarget.value);setSeek(undefined)}}
             onKeyUp={e=>{void command('seek',+e.currentTarget.value);setSeek(undefined)}}/>

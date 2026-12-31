@@ -18,6 +18,7 @@ struct App {
 #[serde(rename_all = "lowercase", tag = "op", content = "value")]
 enum Command {
     Play(i64),
+    Listen(String),
     Pause,
     Resume,
     Stop,
@@ -29,6 +30,7 @@ enum Command {
 #[derive(Serialize)]
 struct Snapshot {
     state: String,
+    duration: Option<f64>,
     position: f64,
     error: Option<String>,
 }
@@ -36,8 +38,16 @@ struct Snapshot {
 type Reply = Result<Snapshot, String>;
 type Request = (Command, mpsc::Sender<Reply>);
 
+fn listen_url(base: &str, id: &str) -> Result<String, String> {
+    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("Sesión temporal no válida".into());
+    }
+    Ok(format!("{base}/remote/listen/{id}"))
+}
+
 fn control(engine: &mut AudioEngine, base: &str, cmd: Command) -> Reply {
     match cmd {
+        Command::Listen(id) => engine.play(&listen_url(base, &id)?),
         Command::Play(id) => {
             if id <= 0 {
                 return Err("Identificador de pista no válido".into());
@@ -60,6 +70,7 @@ fn control(engine: &mut AudioEngine, base: &str, cmd: Command) -> Reply {
     let s = engine.status();
     Ok(Snapshot {
         state: format!("{:?}", s.state),
+        duration: s.duration.map(|d| d.as_secs_f64()),
         position: s.position.as_secs_f64(),
         error: s.error,
     })
@@ -142,6 +153,12 @@ async fn remote_download(app: State<'_, App>, request: DownloadRequest) -> Resul
             .json(&request),
     )
     .await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn release_listen(app: State<'_, App>, id: String) -> Result<(), String> {
+    remote_request(app.client.delete(listen_url(&app.base, &id)?)).await?;
     Ok(())
 }
 
@@ -230,6 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cover,
             remote_search,
             remote_download,
+            release_listen,
             remote_events
         ])
         .run(tauri::generate_context!())?;

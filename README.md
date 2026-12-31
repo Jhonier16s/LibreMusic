@@ -4,7 +4,49 @@
 
 LibreMusic es un proyecto de streaming musical autohospedado para escuchar tu biblioteca FLAC desde el PC y, más adelante, desde el celular. La idea es empezar en `localhost` con tu propia colección y llegar a una experiencia tipo Spotify o Feishin, con dos cuentas independientes, playlists y favoritos.
 
-> 🚧 **Estado: arranque del proyecto.** El repositorio está inicializado. La reproducción y las aplicaciones descritas abajo son objetivos del proyecto; todavía no hay una versión instalable.
+> **Estado: versión de desarrollo para Windows.** Biblioteca y reproductor nativos, búsqueda remota y descargas en cuarentena. La red está desactivada de forma predeterminada. Falta validar una transferencia autorizada con un par real y preparar el instalador.
+
+## Abrir la aplicación en Windows
+
+Requiere Rust estable MSVC, herramientas de compilación de C++, Node.js 22.12+ con npm y WebView2. Desde la raíz, en PowerShell:
+
+```powershell
+# Solo en la primera instalación, con Docker Desktop abierto:
+.\scripts\setup.ps1
+# Compilar y abrir después de instalar o cambiar código:
+.\scripts\desktop.ps1 -Build
+# Para volver a abrir sin recompilar:
+.\scripts\desktop.ps1
+```
+
+El lanzador inicia un servidor temporal en la dirección local de `.env` y lo cierra al salir de la ventana. No instala servicios. Para escuchar música no necesitas mantener Docker abierto. Copia tus FLAC a `data/music/` y pulsa **Actualizar biblioteca**. Usa **Ctrl+F** para buscar. Los favoritos se guardan en el perfil local de la aplicación.
+
+### Organizar tu música
+
+Usa **…** junto a una pista para añadirla a una playlist nueva o existente, reproducirla después de la actual o enviarla al final de la cola. Cada canción aparece una sola vez por lista. Las flechas cambian el orden y **×** quita una pista sin borrar el FLAC.
+
+**Reproducir lista** copia el orden de la playlist a la cola. Puedes editar ambas por separado. Vaciar la cola detiene la reproducción. El orden y las playlists se conservan en el perfil local de Windows, no en SQLite.
+
+### Buscar FLAC en red (opcional, Windows)
+
+Solo para material propio, libre o que tengas permiso de descargar. Soulseek es una red P2P: las consultas salen del equipo y los pares pueden conocer tu IP. No se publican puertos P2P ni se configuran carpetas compartidas.
+
+1. Cierra LibreMusic y abre Docker Desktop. En `.env` conserva `SLSKD_PASSWORD` (contraseña local de la interfaz de slskd). Añade o actualiza las tres variables siguientes con tus datos de Soulseek. No pegues credenciales en el chat ni en `.env.example`. Docker y los administradores locales pueden ver las variables del contenedor.
+
+   ```dotenv
+   SLSKD_NO_CONNECT=false
+   SLSKD_SLSK_USERNAME='tu_usuario'
+   SLSKD_SLSK_PASSWORD='tu_contraseña'
+   ```
+
+2. Ejecuta `.\scripts\setup.ps1` y después `.\scripts\desktop.ps1` (añade `-Build` si cambió el código). No recrees el contenedor durante una transferencia: su estado interno es temporal.
+3. Pulsa **Buscar en red**, escribe al menos tres caracteres y pulsa **Buscar FLAC**. La búsqueda local nunca se envía automáticamente. Solo se ofrecen resultados FLAC de hasta 512 MiB. Los identificadores caducan tras diez minutos o al completar otra búsqueda.
+4. Selecciona **Descargar** y confirma el permiso. En **Descargas** verás la cola y el progreso. Tras la verificación se habilita **Reproducir**. No hay reproducción directa desde un par.
+5. Para volver al modo local, cambia `SLSKD_NO_CONNECT=true`, cierra la aplicación y vuelve a ejecutar `.\scripts\setup.ps1`.
+
+Reserva `data/downloads` **exclusivamente** para cuarentena. No guardes documentos allí: se eliminan archivos no permitidos y FLAC rechazados. `incomplete/` pertenece a slskd; `complete/` se revisa antes de publicar en `data/music`. Si no hay resultados, comprueba la sesión en `http://127.0.0.1:5030` (usuario local `slskd`).
+
+Para verificar el flujo sin red P2P, con Python 3 y los binarios ya compilados, ejecuta `powershell.exe -NoProfile -File scripts/verify_remote.ps1`. Usa un perfil, una base de datos y un tono de prueba aislados. No interactúes con la ventana de prueba.
 
 ## La experiencia que queremos construir
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { enqueue, move, readLists, saveName } from '../src/lists.ts'
+import { enqueue, move, readLists, saveName } from '../src/features/library/lists.ts'
 
 test('crear, renombrar y recargar conserva canciones y orden', () => {
   const first = saveName([], 'a', '  Costa ', 5)

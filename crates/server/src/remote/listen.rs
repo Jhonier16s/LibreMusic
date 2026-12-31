@@ -24,13 +24,17 @@ pub(super) async fn prepare(
     complete: &FsPath,
     item: &RemoteFile,
 ) -> super::Result<()> {
-    let audio =
-        crate::quarantine::listen(&s.app, complete.to_owned(), item.name.clone(), item.size)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "temporary FLAC rejected");
-                Failure("La cuarentena no pudo validar el FLAC temporal.")
-            })?;
+    let audio = crate::library::quarantine::listen(
+        &s.app,
+        complete.to_owned(),
+        item.name.clone(),
+        item.size,
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, "temporary FLAC rejected");
+        Failure("La cuarentena no pudo validar el FLAC temporal.")
+    })?;
     let id = item.id.clone();
     *s.listening.lock().await = Some(Session {
         id: id.clone(),
@@ -96,7 +100,7 @@ pub(super) async fn stream(
     let Some(range) = headers
         .get(header::RANGE)
         .and_then(|h| h.to_str().ok())
-        .and_then(|v| crate::range::parse_range(v, len))
+        .and_then(|v| crate::streaming::range::parse_range(v, len))
         .filter(|r| r.end - r.start < 1024 * 1024)
     else {
         return Ok((

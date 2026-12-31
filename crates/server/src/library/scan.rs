@@ -16,7 +16,8 @@ use shared::ScanResult;
 use sqlx::SqliteConnection;
 use walkdir::WalkDir;
 
-use crate::{AppState, flac_sanitize};
+use super::flac_sanitize;
+use crate::AppState;
 
 pub(crate) type ScanError = Box<dyn std::error::Error + Send + Sync>;
 

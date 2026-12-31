@@ -1,14 +1,9 @@
 mod api;
-mod flac_sanitize;
-mod quarantine;
-mod range;
+mod library;
 mod remote;
-mod scan;
-#[cfg(test)]
-mod security_adversarial;
+mod streaming;
 #[cfg(test)]
 mod tests;
-mod transcode;
 
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 

@@ -1,3 +1,5 @@
+mod security_adversarial;
+
 use axum::{
     body::Body,
     http::{Request, StatusCode, header},
@@ -82,7 +84,7 @@ async fn json<T: serde::de::DeserializeOwned>(response: axum::response::Response
 async fn scan_catalog_and_range_api() {
     let (_dir, s) = setup().await;
     let file = s.music.join("fixture.flac");
-    std::fs::write(&file, include_bytes!("../tests/fixtures/tone.flac")).unwrap();
+    std::fs::write(&file, include_bytes!("../../tests/fixtures/tone.flac")).unwrap();
     std::fs::write(s.music.join("fake.flac"), b"not a flac").unwrap();
     image::RgbImage::from_pixel(900, 400, image::Rgb([12, 34, 56]))
         .save(s.music.join("cover.png"))

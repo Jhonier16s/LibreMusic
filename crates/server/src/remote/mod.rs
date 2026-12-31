@@ -54,11 +54,13 @@ struct Candidate {
 
 impl Candidate {
     fn new(peer: &str, path: &str, size: u64) -> Option<Self> {
-        let safe = |part: &str| part.len() <= 240 && crate::quarantine::portable_name(part);
+        let safe =
+            |part: &str| part.len() <= 240 && crate::library::quarantine::portable_name(part);
         if !safe(peer)
             || path.len() > 2048
             || !path.split(['\\', '/']).all(safe)
-            || !(crate::flac_sanitize::MIN_FLAC_BYTES..=crate::flac_sanitize::MAX_FLAC_BYTES)
+            || !(crate::library::flac_sanitize::MIN_FLAC_BYTES
+                ..=crate::library::flac_sanitize::MAX_FLAC_BYTES)
                 .contains(&size)
         {
             return None;
@@ -132,7 +134,9 @@ pub(crate) async fn router(app: AppState) -> std::result::Result<Router, sqlx::E
         .map(PathBuf::from)
     {
         tokio::spawn(async move {
-            match tokio::task::spawn_blocking(move || crate::quarantine::sweep(&root)).await {
+            match tokio::task::spawn_blocking(move || crate::library::quarantine::sweep(&root))
+                .await
+            {
                 Ok(Ok(())) => {}
                 other => tracing::warn!(?other, "could not sweep quarantine"),
             }
@@ -334,12 +338,14 @@ async fn transfer(
         if step == Step::New {
             let dir = complete.clone();
             let name = file.item.name.clone();
-            tokio::task::spawn_blocking(move || crate::quarantine::ensure_absent(&dir, &name))
-                .await
-                .map_err(|_| Failure("Error al consultar la cuarentena."))?
-                .map_err(|_| {
-                    Failure("Ya existe un archivo con ese nombre o la cuarentena no es segura.")
-                })?;
+            tokio::task::spawn_blocking(move || {
+                crate::library::quarantine::ensure_absent(&dir, &name)
+            })
+            .await
+            .map_err(|_| Failure("Error al consultar la cuarentena."))?
+            .map_err(|_| {
+                Failure("Ya existe un archivo con ese nombre o la cuarentena no es segura.")
+            })?;
             gateway.enqueue(&token, file).await?;
         }
         monitor(s, gateway, &token, file).await?;
@@ -348,7 +354,7 @@ async fn transfer(
         listen::prepare(s, complete, &file.item).await?;
         return Ok(None);
     }
-    crate::quarantine::ingest(&s.app, complete, &file.item.name, file.item.size)
+    crate::library::quarantine::ingest(&s.app, complete, &file.item.name, file.item.size)
         .await
         .map(Some)
         .map_err(|_| Failure("La cuarentena no pudo validar o importar el archivo."))

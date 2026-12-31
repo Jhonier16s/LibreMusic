@@ -7,7 +7,8 @@ use std::{
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
-use crate::{AppState, flac_sanitize, scan};
+use super::{flac_sanitize, scan};
+use crate::AppState;
 
 pub(crate) fn ensure_absent(complete: &Path, name: &str) -> Result<(), String> {
     fn check(complete: &Path, name: &str) -> Result<(), scan::ScanError> {
@@ -624,7 +625,7 @@ fn remove_checked(root: &Path, path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    const TONE: &[u8] = include_bytes!("../tests/fixtures/tone.flac");
+    const TONE: &[u8] = include_bytes!("../../tests/fixtures/tone.flac");
 
     async fn setup() -> (tempfile::TempDir, AppState, PathBuf) {
         let (dir, state) = crate::tests::setup().await;

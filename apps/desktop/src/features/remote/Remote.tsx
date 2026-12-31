@@ -1,48 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { Download, Globe, Music2, Play, Search, X } from 'lucide-react'
+import { states, type FileResult, type useTransfers } from './useTransfers'
 
-type FileResult = { id: string; name: string; peer: string; size: number }
-const states = {
-  pending: 'Solicitando', queued: 'En cola', downloading: 'Descargando',
-  verifying: 'Verificando FLAC', ready: 'En tu biblioteca', failed: 'No se pudo importar',
-}
-export type Transfer = Omit<FileResult, 'peer'> & {
-  temporary: boolean
-  state: keyof typeof states; received: number; track_id: number | null; message: string | null
-}
 const size = (n: number) => `${(n / 1048576).toLocaleString('es', {maximumFractionDigits: 1})} MB`
-
-export function useTransfers(refresh: () => void) {
-  const [jobs, setJobs] = useState<Transfer[]>([])
-  const [connected, setConnected] = useState(true)
-  useEffect(() => {
-    let disposed = false
-    let retry: number | undefined
-    const imported = new Set<string>()
-    function connect() {
-      const updates = new Channel<Transfer[]>()
-      updates.onmessage = items => {
-        if (disposed) return
-        setConnected(true)
-        setJobs(items)
-        const ready = items.filter(t => !t.temporary && t.state === 'ready' && !imported.has(t.id))
-        if (ready.length) {
-          ready.forEach(t => imported.add(t.id))
-          refresh()
-        }
-      }
-      void invoke('remote_events', { updates }).catch(() => {}).finally(() => {
-        if (disposed) return
-        setConnected(false)
-        retry = window.setTimeout(connect, 4000)
-      })
-    }
-    connect()
-    return () => { disposed = true; clearTimeout(retry) }
-  }, [])
-  return { jobs, connected }
-}
 
 export function Remote({ view, query, transfers, showDownloads, play, listen, listening }: {
   listen: (id: string) => void

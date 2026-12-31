@@ -10,9 +10,13 @@ use axum::{
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use crate::{api, quarantine, scan, transcode};
+use crate::{
+    api,
+    library::{quarantine, scan},
+    streaming::transcode,
+};
 
-const VALID_FLAC: &[u8] = include_bytes!("../tests/fixtures/tone.flac");
+const VALID_FLAC: &[u8] = include_bytes!("../../tests/fixtures/tone.flac");
 
 /// Builds a synthetic FLAC derived from the valid fixture with controlled Vorbis tags,
 /// optional `APPLICATION` block, optional `PICTURE` block, and optional trailing bytes.

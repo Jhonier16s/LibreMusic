@@ -13,7 +13,7 @@ use symphonia::{
     default::{codecs::FlacDecoder, formats::FlacReader},
 };
 
-use crate::scan::ScanError;
+use crate::library::scan::ScanError;
 
 pub(crate) const MIN_FLAC_BYTES: u64 = 128;
 pub(crate) const MAX_FLAC_BYTES: u64 = 512 * 1024 * 1024;

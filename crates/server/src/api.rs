@@ -13,7 +13,7 @@ use sqlx::Row;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
-use crate::{AppState, range::parse_range};
+use crate::{AppState, streaming::range::parse_range};
 
 type ApiResult<T> = Result<T, Error>;
 
@@ -140,7 +140,7 @@ async fn artists(State(s): State<AppState>) -> ApiResult<Json<Vec<Artist>>> {
 }
 async fn scan(State(s): State<AppState>) -> ApiResult<Json<ScanResult>> {
     let _guard = s.scan_lock.lock().await;
-    crate::scan::run(&s).await.map(Json).map_err(|e| {
+    crate::library::scan::run(&s).await.map(Json).map_err(|e| {
         tracing::error!(error = %e, "library scan failed");
         Error(StatusCode::INTERNAL_SERVER_ERROR, "scan failed")
     })
@@ -169,11 +169,11 @@ async fn cover(State(s): State<AppState>, RoutePath(id): RoutePath<i64>) -> ApiR
     )
     .await?;
     let mut data = Vec::new();
-    file.take(crate::scan::MAX_COVER_BYTES + 1)
+    file.take(crate::library::scan::MAX_COVER_BYTES + 1)
         .read_to_end(&mut data)
         .await
         .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "cover read failed"))?;
-    if data.len() as u64 > crate::scan::MAX_COVER_BYTES {
+    if data.len() as u64 > crate::library::scan::MAX_COVER_BYTES {
         return Err(Error(StatusCode::INTERNAL_SERVER_ERROR, "cover too large"));
     }
     Ok((
